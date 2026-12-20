@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Nifty 500 Railroad Swing Screener</title>
+  <script src="https://cdn.plot.ly/plotly-2.35.2.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+      --bull: #10b981;
+      --bear: #ef4444;
+      --accent: #38bdf8;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 16px; }
+    .container { max-width: 1100px; margin: 0 auto; }
+    header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; border-bottom: 1px solid var(--border); padding-bottom: 16px; }
+    h1 { margin: 0; font-size: 1.4rem; }
+    .meta { color: var(--muted); font-size: 0.9rem; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-weight: 600; font-size: 0.8rem; }
+    .bull { background: rgba(16, 185, 129, 0.15); color: var(--bull); }
+    .bear { background: rgba(239, 68, 68, 0.15); color: var(--bear); }
+    .controls { display: flex; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+    select, input { background: var(--card); color: var(--text); border: 1px solid var(--border); padding: 8px 12px; border-radius: 8px; font-size: 0.95rem; }
+    .table-wrap { overflow-x: auto; background: var(--card); border-radius: 12px; border: 1px solid var(--border); }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: 12px 14px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    th { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.05em; }
+    tr:hover { background: rgba(56, 189, 248, 0.08); cursor: pointer; }
+    .chart-box { margin-top: 20px; background: var(--card); border-radius: 12px; border: 1px solid var(--border); padding: 16px; }
+    .empty { padding: 30px; text-align: center; color: var(--muted); }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>Nifty 500 Railroad Track Screener</h1>
+        <div class="meta" id="lastUpdated">Loading latest scan...</div>
+      </div>
+      <div class="meta" id="scanStats"></div>
+    </header>
+
+    <div class="controls">
+      <select id="signalFilter">
+        <option value="ALL">All Signals</option>
+        <option value="Bullish">Bullish Railroad Only</option>
+        <option value="Bearish">Bearish Railroad Only</option>
+      </select>
+      <select id="trendFilter">
+        <option value="ALL">All Trends</option>
+        <option value="Above 50 EMA">Above 50 EMA</option>
+        <option value="Below 50 EMA">Below 50 EMA</option>
+      </select>
+      <input type="text" id="searchInput" placeholder="Search symbol (e.g. RELIANCE)..." />
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Signal</th>
+            <th>Close (₹)</th>
+            <th>Entry Trigger (₹)</th>
+            <th>Stop Loss (₹)</th>
+            <th>Body Match</th>
+            <th>Trend</th>
+            <th>Date</th>
+          </tr>
+        </thead>
+        <tbody id="tableBody">
+          <tr><td colspan="8" class="empty">Fetching results...</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="chart-box" id="chartContainer" style="display:none;">
+      <div id="candlestickChart" style="width:100%; height:420px;"></div>
+    </div>
+  </div>
+
+  <script>
+    let allSetups = [];
+
+    async function loadResults() {
+      try {
+        const res = await fetch('./results.json?t=' + Date.now());
+        if (!res.ok) throw new Error("results.json not generated yet");
+        const data = await res.json();
+
+        document.getElementById('lastUpdated').textContent = `Last Auto-Scan: ${data.updated_at} (Daily at 7:25 PM IST)`;
+        document.getElementById('scanStats').textContent = `Scanned: ${data.total_scanned} | Matches: ${data.matches_count}`;
+        allSetups = data.setups || [];
+        renderTable();
+      } catch (err) {
+        document.getElementById('lastUpdated').textContent = "Waiting for first GitHub Action run...";
+        document.getElementById('tableBody').innerHTML = `<tr><td colspan="8" class="empty">No results.json found yet. Run the workflow manually once in GitHub Actions or wait until 19:25 IST.</td></tr>`;
+      }
+    }
+
+    function renderTable() {
+      const sigVal = document.getElementById('signalFilter').value;
+      const trendVal = document.getElementById('trendFilter').value;
+      const searchVal = document.getElementById('searchInput').value.trim().toUpperCase();
+
+      const filtered = allSetups.filter(item => {
+        if (sigVal !== "ALL" && item.Signal !== sigVal) return false;
+        if (trendVal !== "ALL" && item.Trend !== trendVal) return false;
+        if (searchVal && !item.Symbol.includes(searchVal)) return false;
+        return true;
+      });
+
+      const tbody = document.getElementById('tableBody');
+      if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty">No Railroad setups match your filter criteria.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = filtered.map((item, idx) => `
+        <tr onclick="renderChart('${item.Symbol}')">
+          <td><strong>${item.Symbol}</strong></td>
+          <td><span class="badge ${item.Signal === 'Bullish' ? 'bull' : 'bear'}">${item.Signal}</span></td>
+          <td>${item.Close}</td>
+          <td>${item.Entry}</td>
+          <td>${item.StopLoss}</td>
+          <td>${item.BodyRatio}%</td>
+          <td>${item.Trend}</td>
+          <td>${item.CandleDate}</td>
+        </tr>
+      `).join('');
+
+      if (filtered.length > 0) {
+        renderChart(filtered[0].Symbol);
+      }
+    }
+
+    function renderChart(symbol) {
+      const item = allSetups.find(s => s.Symbol === symbol);
+      if (!item || !item.Chart) return;
+
+      document.getElementById('chartContainer').style.display = 'block';
+      const trace = {
+        x: item.Chart.dates,
+        open: item.Chart.open,
+        high: item.Chart.high,
+        low: item.Chart.low,
+        close: item.Chart.close,
+        type: 'candlestick',
+        increasing: { line: { color: '#10b981' } },
+        decreasing: { line: { color: '#ef4444' } }
+      };
+
+      const layout = {
+        title: `${item.Symbol} — ${item.Signal} Railroad Setup (Entry: ₹${item.Entry} | SL: ₹${item.StopLoss})`,
+        paper_bgcolor: '#1e293b',
+        plot_bgcolor: '#1e293b',
+        font: { color: '#f8fafc' },
+        xaxis: { rangeslider: { visible: false }, gridcolor: '#334155' },
+        yaxis: { gridcolor: '#334155' },
+        margin: { t: 45, l: 50, r: 20, b: 40 }
+      };
+
+      Plotly.newPlot('candlestickChart', [trace], layout, { responsive: true });
+    }
+
+    document.getElementById('signalFilter').addEventListener('change', renderTable);
+    document.getElementById('trendFilter').addEventListener('change', renderTable);
+    document.getElementById('searchInput').addEventListener('input', renderTable);
+
+    loadResults();
+  </script>
+</body>
+</html>
