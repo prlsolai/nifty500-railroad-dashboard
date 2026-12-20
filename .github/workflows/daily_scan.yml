@@ -1,0 +1,37 @@
+name: Daily Nifty 500 Railroad Scan
+
+on:
+  schedule:
+    # 13:55 UTC = 19:25 IST (Runs Monday to Friday after NSE market close)
+    - cron: '55 13 * * 1-5'
+  workflow_dispatch: # Allows manual trigger anytime from GitHub Actions tab
+
+permissions:
+  contents: write
+
+jobs:
+  scan-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install yfinance pandas
+
+      - name: Run Nifty 500 Railroad Scanner
+        run: |
+          python scanner.py
+
+      - name: Commit and push updated results
+        run: |
+          git config --local user.email "github-actions[bot]@users.noreply.github.com"
+          git config --local user.name "github-actions[bot]"
+          git add results.json
+          git diff --quiet && git diff --staged --quiet || (git commit -m "Auto-update Nifty 500 Railroad scan results" && git push)
